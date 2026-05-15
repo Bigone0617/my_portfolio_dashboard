@@ -112,11 +112,41 @@ export function QuoteRefreshControls({
         error?: string;
         results?: QuoteResult[];
         fx?: unknown;
+        finnhubConfigured?: boolean;
       };
 
       if (!res.ok || !data.ok) {
-        setStatusLine(data.error ?? "시세 요청에 실패했습니다.");
+        const base = data.error ?? "시세 요청에 실패했습니다.";
+        if (res.status === 503 && data.finnhubConfigured === false) {
+          setStatusLine(
+            `${base} Vercel 대시보드에서 Production 환경에 키를 넣은 뒤 반드시 Redeploy 하세요.`,
+          );
+        } else if (res.status === 504 || res.status === 408) {
+          setStatusLine(
+            `${base} 종목이 많으면 서버 시간 제한(약 10초)에 걸릴 수 있습니다. 잠시 후 다시 시도하거나 자산 수를 줄여 보세요.`,
+          );
+        } else {
+          setStatusLine(base);
+        }
         return;
+      }
+
+      if (data.finnhubConfigured === false) {
+        const hasIntl = list.some(
+          (a) =>
+            a.assetType !== "crypto" &&
+            a.assetType !== "cash" &&
+            a.assetType !== "other" &&
+            a.currency !== "KRW",
+        );
+        if (hasIntl) {
+          setDetailLines([
+            {
+              kind: "fail",
+              text: "서버에 FINNHUB_API_KEY가 없습니다. 해외 종목 시세는 반영되지 않을 수 있습니다.",
+            },
+          ]);
+        }
       }
 
       const fx = pickFx(data.fx);
@@ -171,7 +201,9 @@ export function QuoteRefreshControls({
         recordValuationSnapshot(totalKrw);
       }
     } catch {
-      setStatusLine("네트워크 오류로 시세를 가져오지 못했습니다.");
+      setStatusLine(
+        "네트워크 오류로 시세를 가져오지 못했습니다. Vercel 배포 URL에서 /api/quotes 를 열어 finnhubConfigured 가 true 인지 확인해 보세요.",
+      );
     } finally {
       setLoading(false);
     }

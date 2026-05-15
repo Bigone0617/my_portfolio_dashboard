@@ -79,6 +79,15 @@ CLI 사용 시에도 `FINNHUB_API_KEY`는 `vercel env add` 또는 대시보드�
 - **시세 새로고침** 후 상단 환율·총 평가·**총 평가액 추이** 그래프가 쌓이는지
 - 해외 종목이 있으면 `FINNHUB_API_KEY` 설정 여부
 
+### 시세·데이터가 안 보일 때
+
+| 증상 | 원인 | 해결 |
+|------|------|------|
+| 자산 목록이 비어 있음 | LocalStorage는 배포와 무관 | 로컬에서 **JSON보내기** → Vercel URL에서 **JSON 가져오기** |
+| `FINNHUB_API_KEY` 넣었는데 해외 시세 실패 | 변수 추가 후 재배포 안 함 | Vercel **Deployments → … → Redeploy** (Production에 변수가 있는지 확인) |
+| 키 설정 여부 확인 | 서버만 환경 변수를 읽음 | 배포 URL에서 `https://<도메인>/api/quotes` 접속 → `finnhubConfigured: true` 인지 확인 |
+| 일부만 실패·전체 실패 | 종목 수·API 한도·심볼 오류 | **시세 새로고침** 아래 빨간 실패 목록 확인, 티커·통화·국가 필드 점검 |
+
 ## 데이터와 확장
 
 - 현재는 `lib/storage.ts`의 LocalStorage 구현(`PortfolioDataSource`)을 사용합니다.

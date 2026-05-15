@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { FinnhubGate } from "@/lib/finnhub-gate";
 import { assetToFinnhubSymbol } from "@/lib/quote-symbols";
 import { fetchUpbitTickerPrice, tickerToUpbitMarket } from "@/lib/upbit-quote";
 import { fetchFxKrwSnapshotWithFallback } from "@/lib/fx-krw-fetch";
@@ -19,7 +20,22 @@ type BodyAsset = {
   krListing?: "KS" | "KQ";
 };
 
+type QuoteResult = {
+  id: string;
+  price?: number;
+  symbol?: string;
+  skipped?: boolean;
+  error?: string;
+};
+
+/** Vercel 등 서버리스에서 종목 수가 많을 때 10초 기본 한도 초과 방지 */
+export const maxDuration = 60;
+
 const FINNHUB = "https://finnhub.io/api/v1/quote";
+
+function readFinnhubToken(): string | undefined {
+  return process.env.FINNHUB_API_KEY?.trim() || undefined;
+}
 
 function readPrice(data: { c?: number; pc?: number }): number | null {
   const c = typeof data.c === "number" ? data.c : NaN;
@@ -32,25 +48,29 @@ function readPrice(data: { c?: number; pc?: number }): number | null {
 async function fetchFinnhubQuote(
   symbol: string,
   token: string,
+  gate?: FinnhubGate,
 ): Promise<{ price: number | null; error?: string; httpStatus?: number }> {
-  const url = `${FINNHUB}?symbol=${encodeURIComponent(symbol)}&token=${token}`;
-  const res = await fetch(url, { cache: "no-store" });
-  if (!res.ok) {
-    return { price: null, error: `HTTP ${res.status}`, httpStatus: res.status };
-  }
-  const data = (await res.json()) as {
-    c?: number;
-    pc?: number;
-    error?: string;
+  const call = async () => {
+    const url = `${FINNHUB}?symbol=${encodeURIComponent(symbol)}&token=${token}`;
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) {
+      return { price: null, error: `HTTP ${res.status}`, httpStatus: res.status };
+    }
+    const data = (await res.json()) as {
+      c?: number;
+      pc?: number;
+      error?: string;
+    };
+    if (data.error) {
+      return { price: null, error: data.error };
+    }
+    const price = readPrice(data);
+    if (price === null) {
+      return { price: null, error: "시세 없음(장 마감·심볼 오류 등)" };
+    }
+    return { price };
   };
-  if (data.error) {
-    return { price: null, error: data.error };
-  }
-  const price = readPrice(data);
-  if (price === null) {
-    return { price: null, error: "시세 없음(장 마감·심볼 오류 등)" };
-  }
-  return { price };
+  return gate ? gate.run(call) : call();
 }
 
 async function resolveCryptoUpbit(a: BodyAsset): Promise<{
@@ -100,15 +120,15 @@ function assetNeedsFinnhubKey(a: BodyAsset): boolean {
 async function resolveEquity(
   finnhubSymbol: string,
   token: string | undefined,
+  gate: FinnhubGate,
 ): Promise<{ price: number | null; symbolLabel: string; error?: string }> {
   if (isKoreanListedSymbol(finnhubSymbol)) {
     const y = await fetchYahooLastPrice(finnhubSymbol);
-    console.log("y", y, finnhubSymbol);
     if (y != null) {
       return { price: y, symbolLabel: `${finnhubSymbol} (Yahoo)` };
     }
     if (token) {
-      const fh = await fetchFinnhubQuote(finnhubSymbol, token);
+      const fh = await fetchFinnhubQuote(finnhubSymbol, token, gate);
       if (fh.price != null) {
         return { price: fh.price, symbolLabel: finnhubSymbol };
       }
@@ -135,7 +155,7 @@ async function resolveEquity(
     };
   }
 
-  const fh = await fetchFinnhubQuote(finnhubSymbol, token);
+  const fh = await fetchFinnhubQuote(finnhubSymbol, token, gate);
   if (fh.price != null) {
     return { price: fh.price, symbolLabel: finnhubSymbol };
   }
@@ -159,6 +179,69 @@ async function resolveEquity(
   };
 }
 
+async function resolveOneAsset(
+  a: BodyAsset,
+  token: string | undefined,
+  gate: FinnhubGate,
+): Promise<QuoteResult> {
+  if (a.assetType === "cash" || a.assetType === "other") {
+    return {
+      id: a.id,
+      skipped: true,
+      error: "이 유형은 시세 API를 쓰지 않습니다.",
+    };
+  }
+
+  if (a.assetType === "crypto") {
+    const out = await resolveCryptoUpbit(a);
+    if (out.price != null) {
+      return { id: a.id, price: out.price, symbol: out.symbolLabel };
+    }
+    return {
+      id: a.id,
+      symbol: out.symbolLabel,
+      error: out.error ?? "조회 실패",
+    };
+  }
+
+  const finnhubSymbol = assetToFinnhubSymbol({
+    ticker: a.ticker,
+    assetType: a.assetType,
+    currency: a.currency,
+    country: a.country,
+    krListing: a.krListing,
+  });
+
+  if (!finnhubSymbol) {
+    return {
+      id: a.id,
+      skipped: true,
+      error: "시세 심볼을 만들 수 없습니다.",
+    };
+  }
+
+  const out = await resolveEquity(finnhubSymbol, token, gate);
+  if (out.price != null) {
+    return { id: a.id, price: out.price, symbol: out.symbolLabel };
+  }
+  return {
+    id: a.id,
+    symbol: out.symbolLabel,
+    error: out.error ?? "조회 실패",
+  };
+}
+
+export async function GET() {
+  const token = readFinnhubToken();
+  return NextResponse.json({
+    ok: true,
+    finnhubConfigured: Boolean(token),
+    hint: token
+      ? "FINNHUB_API_KEY가 서버에 로드되었습니다. 환경 변수 변경 후에는 Redeploy가 필요합니다."
+      : "FINNHUB_API_KEY가 비어 있습니다. Vercel → Settings → Environment Variables에서 Production에 추가한 뒤 Redeploy 하세요.",
+  });
+}
+
 export async function POST(req: Request) {
   let body: unknown;
   try {
@@ -179,97 +262,32 @@ export async function POST(req: Request) {
   }
 
   const capped = assets.slice(0, 40);
-
   const needsFinnhub = capped.some((x) => assetNeedsFinnhubKey(x));
+  const token = readFinnhubToken();
 
-  const token = process.env.FINNHUB_API_KEY?.trim();
   if (needsFinnhub && !token) {
     return NextResponse.json(
       {
         ok: false,
         error:
-          "해외 주식·ETF 조회에 FINNHUB_API_KEY가 필요합니다. 국내(.KS/.KQ)와 암호화폐만 있으면 키 없이도 됩니다.",
+          "해외 주식·ETF 조회에 FINNHUB_API_KEY가 필요합니다. Vercel에 변수를 넣었다면 Production에 적용했는지, 저장 후 Redeploy 했는지 확인하세요.",
+        finnhubConfigured: false,
         results: [] as const,
       },
       { status: 503 },
     );
   }
 
-  const results: {
-    id: string;
-    price?: number;
-    symbol?: string;
-    skipped?: boolean;
-    error?: string;
-  }[] = [];
+  const gate = new FinnhubGate();
+  const [results, fx] = await Promise.all([
+    Promise.all(capped.map((a) => resolveOneAsset(a, token, gate))),
+    fetchFxKrwSnapshotWithFallback(),
+  ]);
 
-  for (let i = 0; i < capped.length; i++) {
-    const a = capped[i]!;
-
-    if (a.assetType === "cash" || a.assetType === "other") {
-      results.push({
-        id: a.id,
-        skipped: true,
-        error: "이 유형은 시세 API를 쓰지 않습니다.",
-      });
-    } else if (a.assetType === "crypto") {
-      const out = await resolveCryptoUpbit(a);
-      if (out.price != null) {
-        results.push({ id: a.id, price: out.price, symbol: out.symbolLabel });
-      } else {
-        results.push({
-          id: a.id,
-          symbol: out.symbolLabel,
-          error: out.error ?? "조회 실패",
-        });
-      }
-    } else {
-      const finnhubSymbol = assetToFinnhubSymbol({
-        ticker: a.ticker,
-        assetType: a.assetType,
-        currency: a.currency,
-        country: a.country,
-        krListing: a.krListing,
-      });
-
-      if (!finnhubSymbol) {
-        results.push({
-          id: a.id,
-          skipped: true,
-          error: "시세 심볼을 만들 수 없습니다.",
-        });
-      } else {
-        const out = await resolveEquity(finnhubSymbol, token);
-        if (out.price != null) {
-          results.push({ id: a.id, price: out.price, symbol: out.symbolLabel });
-        } else {
-          results.push({
-            id: a.id,
-            symbol: out.symbolLabel,
-            error: out.error ?? "조회 실패",
-          });
-        }
-      }
-    }
-
-    if (i < capped.length - 1) {
-      let delayMs = 1100;
-      if (a.assetType === "crypto") {
-        delayMs = 350;
-      } else if (a.assetType !== "cash" && a.assetType !== "other") {
-        const s = assetToFinnhubSymbol({
-          ticker: a.ticker,
-          assetType: a.assetType,
-          currency: a.currency,
-          country: a.country,
-          krListing: a.krListing,
-        });
-        if (s && isKoreanListedSymbol(s)) delayMs = 550;
-      }
-      await new Promise((r) => setTimeout(r, delayMs));
-    }
-  }
-
-  const fx = await fetchFxKrwSnapshotWithFallback();
-  return NextResponse.json({ ok: true, results, fx });
+  return NextResponse.json({
+    ok: true,
+    results,
+    fx,
+    finnhubConfigured: Boolean(token),
+  });
 }
