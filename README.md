@@ -1,36 +1,83 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# 개인 포트폴리오 대시보드
 
-## Getting Started
+Next.js 기반의 **개인용** 투자 포트폴리오 관리 웹앱입니다. 자산을 직접 입력하고, 손익·비중·간단한 리스크 신호를 한 화면에서 볼 수 있습니다.
 
-First, run the development server:
+## 기술 스택
+
+- Next.js (App Router) · TypeScript · Tailwind CSS
+- shadcn/ui · Recharts
+- 데이터 저장: **브라우저 LocalStorage** (백엔드 없음)
+
+## 시작하기
+
+개발 서버 실행:
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+브라우저에서 [http://localhost:3000](http://localhost:3000) 을 엽니다.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- **대시보드** (`/`): 요약 지표, 차트, 리스크 알림
+- **자산** (`/assets`): 보유 종목 추가·수정·삭제, 정렬 가능한 표
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## 배포 (Vercel)
 
-## Learn More
+이 프로젝트는 Next.js App Router라 Vercel에 그대로 올리면 됩니다. **자산·평가 이력은 브라우저 LocalStorage**에만 있으므로, 배포 후에도 데이터는 **각 사용자 기기·브라우저**에만 저장됩니다.
 
-To learn more about Next.js, take a look at the following resources:
+### 1. GitHub에 올리기
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+git add .
+git commit -m "포트폴리오 대시보드 MVP"
+git remote add origin https://github.com/<사용자>/<저장소>.git
+git push -u origin main
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+### 2. Vercel에서 Import
 
-## Deploy on Vercel
+1. [vercel.com](https://vercel.com) 로그인 → **Add New… → Project**
+2. GitHub 저장소 연결 후 이 저장소 선택
+3. Framework는 **Next.js**로 자동 인식됩니다 (Build: `npm run build`, Output: 기본값)
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+### 3. 환경 변수 (선택)
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+| 이름 | 필수 | 설명 |
+|------|------|------|
+| `FINNHUB_API_KEY` | 선택 | 미국 주식·ETF 시세용. 없으면 국내·암호화폐·환율만 사용 |
+
+Vercel 대시보드 → **Project → Settings → Environment Variables** 에서 Production(및 Preview 원하면 Preview)에 추가한 뒤 **Redeploy** 하세요.
+
+로컬에서는 `.env.example`을 복사해 `.env.local`을 만들면 됩니다.
+
+```bash
+cp .env.example .env.local
+# FINNHUB_API_KEY=발급받은_키
+```
+
+### 4. CLI로 배포 (선택)
+
+```bash
+npx vercel login
+npx vercel          # 프리뷰
+npx vercel --prod   # 프로덕션
+```
+
+CLI 사용 시에도 `FINNHUB_API_KEY`는 `vercel env add` 또는 대시보드에서 넣으면 됩니다.
+
+### 배포 후 확인
+
+- `/` 대시보드, `/assets` 자산 페이지가 열리는지
+- **시세 새로고침** 후 상단 환율·총 평가·**총 평가액 추이** 그래프가 쌓이는지
+- 해외 종목이 있으면 `FINNHUB_API_KEY` 설정 여부
+
+## 데이터와 확장
+
+- 현재는 `lib/storage.ts`의 LocalStorage 구현(`PortfolioDataSource`)을 사용합니다.
+- 동일 인터페이스로 Supabase 등을 붙이면 저장소만 교체하면 됩니다.
+
+## 참고
+
+- 시세는 **시세 새로고침** 시 API(업비트·Yahoo·Finnhub 등)로 현재가를 갱신합니다. 30초 자동 갱신을 켜면 주기적으로 다시 불러옵니다.
+- 환율·총 평가는 Frankfurter 등 무료 API를 사용하며, Vercel 서버에서 호출됩니다.
