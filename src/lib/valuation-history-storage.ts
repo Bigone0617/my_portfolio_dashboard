@@ -51,3 +51,12 @@ export function clearValuationHistory(): void {
   if (typeof window === "undefined") return;
   window.localStorage.removeItem(VALUATION_HISTORY_KEY);
 }
+
+export function writeValuationHistory(history: ValuationSnapshot[]): void {
+  if (typeof window === "undefined") return;
+  const trimmed =
+    history.length > MAX_SNAPSHOTS
+      ? history.slice(history.length - MAX_SNAPSHOTS)
+      : history;
+  window.localStorage.setItem(VALUATION_HISTORY_KEY, JSON.stringify(trimmed));
+}

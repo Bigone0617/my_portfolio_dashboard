@@ -7,6 +7,7 @@ import type { PortfolioAsset } from "@/types/portfolio";
 import { AssetFormDialog } from "@/components/AssetForm";
 import { AssetTable } from "@/components/AssetTable";
 import { EmptyState } from "@/components/EmptyState";
+import { PortfolioDataBackup } from "@/components/PortfolioDataBackup";
 import { QuoteRefreshControls } from "@/components/QuoteRefreshControls";
 import { Button } from "@/components/ui/button";
 import {
@@ -78,6 +79,8 @@ export function AssetsView() {
           </CardContent>
         </Card>
       )}
+
+      <PortfolioDataBackup />
 
       <AssetFormDialog
         open={dialogOpen}

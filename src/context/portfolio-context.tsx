@@ -11,10 +11,12 @@ import {
 
 import { computePortfolio } from "@/lib/calculations";
 import type { FxKrwSnapshot } from "@/lib/portfolio-krw-fx";
+import type { PortfolioBackup } from "@/lib/portfolio-backup";
 import { createLocalStoragePortfolioSource } from "@/lib/storage";
 import {
   appendValuationSnapshot,
   readValuationHistory,
+  writeValuationHistory,
   type ValuationSnapshot,
 } from "@/lib/valuation-history-storage";
 import type { PortfolioAsset } from "@/types/portfolio";
@@ -34,6 +36,7 @@ type PortfolioContextValue = {
   ) => void;
   updateAsset: (id: string, patch: Partial<PortfolioAsset>) => void;
   deleteAsset: (id: string) => void;
+  importPortfolioBackup: (backup: PortfolioBackup) => void;
 };
 
 const PortfolioContext = createContext<PortfolioContextValue | null>(null);
@@ -114,6 +117,17 @@ export function PortfolioProvider({ children }: { children: React.ReactNode }) {
     [commit],
   );
 
+  const importPortfolioBackup = useCallback(
+    (backup: PortfolioBackup) => {
+      repository.saveAssets(backup.assets);
+      writeValuationHistory(backup.valuationHistory);
+      setAssets(backup.assets);
+      setValuationHistory(backup.valuationHistory);
+      setFxKrw(null);
+    },
+    [repository],
+  );
+
   const computation = useMemo(
     () => computePortfolio(assets, fxKrw),
     [assets, fxKrw],
@@ -132,8 +146,20 @@ export function PortfolioProvider({ children }: { children: React.ReactNode }) {
       addAsset,
       updateAsset,
       deleteAsset,
+      importPortfolioBackup,
     }),
-    [ready, assets, fxKrw, valuationHistory, computation, addAsset, updateAsset, deleteAsset, recordValuationSnapshot],
+    [
+      ready,
+      assets,
+      fxKrw,
+      valuationHistory,
+      computation,
+      addAsset,
+      updateAsset,
+      deleteAsset,
+      recordValuationSnapshot,
+      importPortfolioBackup,
+    ],
   );
 
   return (
